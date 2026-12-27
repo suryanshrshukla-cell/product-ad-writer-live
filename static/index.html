@@ -40,7 +40,7 @@
 <div class="page">
   <header>
     <h1>Product Ad Writer</h1>
-    <p class="intro">Enter a product name. It searches the web for the product, then writes five ad lines.</p>
+    <p class="intro">Enter a product name for five ad variations. This version works without an API key; online research needs a connected service.</p>
   </header>
   <main id="chat" aria-live="polite"></main>
   <form id="form" autocomplete="off">
@@ -49,8 +49,7 @@
   </form>
 </div>
 <script>
-  const API_URL = "/api/ads";
-  const REQUEST_TIMEOUT_MS = 90000;
+  const SERVER_URL = "";
   const smooth = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
   const chat = document.getElementById("chat");
   const form = document.getElementById("form");
@@ -70,30 +69,21 @@
     return node;
   }
 
-  function safeHttpUrl(raw) {
-    try {
-      const parsed = new URL(raw);
-      return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
-    } catch {
-      return null;
-    }
-  }
-
   function renderResult(data) {
     const box = el("div", "result");
-    box.appendChild(el("h2", "", data.product || ""));
-    if (data.tagline) box.appendChild(el("p", "tagline", data.tagline));
+    box.appendChild(el("h2", "", data.product));
+    box.appendChild(el("p", "tagline", data.tagline));
     data.ads.forEach((ad) => {
       const item = el("article", "ad");
-      item.appendChild(el("h3", "", ad.headline || ""));
-      item.appendChild(el("p", "", ad.body || ""));
+      item.appendChild(el("h3", "", ad.headline));
+      item.appendChild(el("p", "", ad.body));
       const foot = el("div", "ad-foot");
-      foot.appendChild(el("span", "cta", ad.cta || ""));
+      foot.appendChild(el("span", "cta", ad.cta));
       const copy = el("button", "copy", "Copy");
       copy.type = "button";
       copy.addEventListener("click", async () => {
         try {
-          await navigator.clipboard.writeText(`${ad.headline || ""}\n${ad.body || ""}\n${ad.cta || ""}`);
+          await navigator.clipboard.writeText(`${ad.headline}\n${ad.body}\n${ad.cta}`);
           copy.textContent = "Copied";
         } catch {
           copy.textContent = "Copy failed";
@@ -109,11 +99,16 @@
       const sources = el("div", "sources");
       sources.appendChild(el("p", "", "Sources"));
       data.sources.forEach((s) => {
-        const href = safeHttpUrl(s && s.url);
-        if (!href) return;
+        let url;
+        try {
+          url = new URL(s.url);
+        } catch {
+          return;
+        }
+        if (url.protocol !== "https:" && url.protocol !== "http:") return;
         const p = el("p");
-        const link = el("a", "", s.title || href);
-        link.href = href;
+        const link = el("a", "", s.title || url.href);
+        link.href = url.href;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
         p.appendChild(link);
@@ -124,15 +119,8 @@
     return box;
   }
 
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const product = input.value.trim();
-    if (product.length < 2) return;
-    addToChat(el("div", "you", product));
-    input.value = "";
-    sendBtn.disabled = true;
-    const pending = addToChat(el("p", "pending", `Researching ${product} on the web…`));
-    const data = {
+  function localAds(product) {
+    return {
       product,
       tagline: `Meet ${product}, designed for everyday life.`,
       ads: [
@@ -142,10 +130,32 @@
         { headline: `Choose ${product}`, body: "Convenient, capable, and built around real use.", cta: "Learn more now" },
         { headline: `Upgrade with ${product}`, body: "Bring clear purpose and useful performance to your day.", cta: "Take the next step" }
       ],
-      note: "Generated locally without web research. Review and customize any claims before publishing.",
+      note: "Generated locally without web research. Review and customize claims before publishing.",
       sources: []
     };
-    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const product = input.value.trim();
+    if (product.length < 2) return;
+    addToChat(el("div", "you", product));
+    input.value = "";
+    sendBtn.disabled = true;
+    const pending = addToChat(el("p", "pending", `Writing ads for ${product}…`));
+    let data;
+    try {
+      const response = await fetch(`${SERVER_URL}/api/ads`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ product }),
+      });
+      data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
+      if (!data || !Array.isArray(data.ads)) throw new Error("The server returned an unexpected response.");
+    } catch (error) {
+      data = localAds(product);
+    }
     const result = renderResult(data);
     pending.replaceWith(result);
     result.scrollIntoView({ behavior: smooth, block: "start" });
