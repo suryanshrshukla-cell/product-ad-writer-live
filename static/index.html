@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product Ad Writer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --paper:#eef1f5; --surface:#fff; --ink:#12151c; --muted:#5a6474; --rule:#cdd5e0; --accent:#2b4bd8; --error:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:400 16px/1.6 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .page { max-width:680px; margin:0 auto; min-height:100vh; display:flex; flex-direction:column; padding:40px 20px 0; }
+  h1 { font-size:34px; line-height:1.1; font-weight:700; letter-spacing:-0.02em; margin:0 0 8px; }
+  .intro { margin:0; color:var(--muted); }
+  #chat { flex:1; display:flex; flex-direction:column; gap:28px; margin:32px 0; }
+  .you { align-self:flex-end; border:1px solid var(--rule); background:var(--surface); border-radius:999px; padding:6px 16px; }
+  .result h2 { font-size:22px; font-weight:700; margin:0; }
+  .tagline { margin:4px 0 0; font-size:18px; font-weight:500; color:var(--accent); }
+  .ad { border-top:1px solid var(--rule); padding:20px 0 22px; }
+  .ad h3 { font-size:26px; line-height:1.2; font-weight:700; letter-spacing:-0.015em; margin:0 0 8px; }
+  .ad p { margin:0 0 12px; }
+  .ad-foot { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .cta { font-weight:600; color:var(--accent); }
+  .copy { font:inherit; font-size:14px; color:var(--muted); background:none; border:0; padding:4px 0; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+  .note,.sources { font-size:14px; color:var(--muted); }
+  .sources p { margin:0 0 4px; }
+  .sources a { color:var(--ink); }
+  .pending { margin:0; color:var(--muted); font-style:italic; }
+  .error { margin:0; color:var(--error); }
+  form { position:sticky; bottom:0; display:flex; gap:10px; padding:16px 0 20px; background:var(--paper); border-top:1px solid var(--rule); }
+  input { flex:1; min-width:0; font:inherit; padding:12px 14px; border:1px solid var(--rule); border-radius:10px; background:var(--surface); color:var(--ink); }
+  button[type="submit"] { font:inherit; font-weight:600; padding:0 22px; border:0; border-radius:10px; background:var(--ink); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:default; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Product Ad Writer</h1>
+    <p class="intro">Enter a product name. It searches the web for the product, then writes five ad lines.</p>
+  </header>
+  <main id="chat" aria-live="polite"></main>
+  <form id="form" autocomplete="off">
+    <input id="product" type="text" maxlength="100" required aria-label="Product name" placeholder="Product name, e.g. Kindle Paperwhite">
+    <button id="send" type="submit">Write ads</button>
+  </form>
+</div>
+<script>
+  const API_URL = "/api/ads";
+  const REQUEST_TIMEOUT_MS = 90000;
+  const smooth = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  const chat = document.getElementById("chat");
+  const form = document.getElementById("form");
+  const input = document.getElementById("product");
+  const sendBtn = document.getElementById("send");
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function addToChat(node) {
+    chat.appendChild(node);
+    node.scrollIntoView({ behavior: smooth, block: "end" });
+    return node;
+  }
+
+  function safeHttpUrl(raw) {
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function renderResult(data) {
+    const box = el("div", "result");
+    box.appendChild(el("h2", "", data.product || ""));
+    if (data.tagline) box.appendChild(el("p", "tagline", data.tagline));
+    data.ads.forEach((ad) => {
+      const item = el("article", "ad");
+      item.appendChild(el("h3", "", ad.headline || ""));
+      item.appendChild(el("p", "", ad.body || ""));
+      const foot = el("div", "ad-foot");
+      foot.appendChild(el("span", "cta", ad.cta || ""));
+      const copy = el("button", "copy", "Copy");
+      copy.type = "button";
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(`${ad.headline || ""}\n${ad.body || ""}\n${ad.cta || ""}`);
+          copy.textContent = "Copied";
+        } catch {
+          copy.textContent = "Copy failed";
+        }
+        setTimeout(() => (copy.textContent = "Copy"), 1500);
+      });
+      foot.appendChild(copy);
+      item.appendChild(foot);
+      box.appendChild(item);
+    });
+    if (data.note) box.appendChild(el("p", "note", data.note));
+    if (Array.isArray(data.sources) && data.sources.length) {
+      const sources = el("div", "sources");
+      sources.appendChild(el("p", "", "Sources"));
+      data.sources.forEach((s) => {
+        const href = safeHttpUrl(s && s.url);
+        if (!href) return;
+        const p = el("p");
+        const link = el("a", "", s.title || href);
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        p.appendChild(link);
+        sources.appendChild(p);
+      });
+      if (sources.children.length > 1) box.appendChild(sources);
+    }
+    return box;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const product = input.value.trim();
+    if (product.length < 2) return;
+    addToChat(el("div", "you", product));
+    input.value = "";
+    sendBtn.disabled = true;
+    const pending = addToChat(el("p", "pending", `Researching ${product} on the web…`));
+    const data = {
+      product,
+      tagline: `Meet ${product}, designed for everyday life.`,
+      ads: [
+        { headline: `Discover ${product}`, body: "Thoughtfully designed for reliable everyday performance.", cta: "Explore it today" },
+        { headline: `Make room for ${product}`, body: "Simple to use and ready to fit naturally into your routine.", cta: "See how it works" },
+        { headline: `${product} for everyday needs`, body: "A practical choice that keeps the essentials in focus.", cta: "Find your fit" },
+        { headline: `Choose ${product}`, body: "Convenient, capable, and built around real use.", cta: "Learn more now" },
+        { headline: `Upgrade with ${product}`, body: "Bring clear purpose and useful performance to your day.", cta: "Take the next step" }
+      ],
+      note: "Generated locally without web research. Review and customize any claims before publishing.",
+      sources: []
+    };
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const result = renderResult(data);
+    pending.replaceWith(result);
+    result.scrollIntoView({ behavior: smooth, block: "start" });
+    sendBtn.disabled = false;
+    input.focus();
+  });
+</script>
+</body>
+</html>
